@@ -8,8 +8,9 @@ Default model note:
 
 ## Setup
 
+Run this from the project root directory:
+
 ```powershell
-cd c:\Users\flow\Documents\coding\aai
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
@@ -18,7 +19,6 @@ cd c:\Users\flow\Documents\coding\aai
 Use this command (includes a Streamlit flag that avoids watcher-related optional import noise):
 
 ```powershell
-cd c:\Users\flow\Documents\coding\aai
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.fileWatcherType none
 ```
 
