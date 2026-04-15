@@ -14,6 +14,16 @@ Run this from the project root directory:
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## MongoDB Logging
+
+The app reads its MongoDB connection string from [`.streamlit/secrets.toml`](.streamlit/secrets.toml). Add a value like this:
+
+```toml
+MONGO_URI = "mongodb+srv://<username>:<password>@<cluster-host>/?appName=Cluster0"
+```
+
+Each classification is written to the `hackathon_db.spam_logs` collection with the original text, prediction, final label, probabilities, and rule signals.
+
 ## Run
 
 Use this command (includes a Streamlit flag that avoids watcher-related optional import noise):

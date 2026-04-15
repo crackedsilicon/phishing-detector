@@ -1,8 +1,71 @@
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import streamlit as st
 from transformers import pipeline
+
+from pymongo import MongoClient
+
+# ==========================================
+# 1. CLOUD COMPUTING: Secure MongoDB Connection
+# ==========================================
+@st.cache_resource
+def init_connection():
+    mongo_uri = st.secrets.get("MONGO_URI")
+    if not mongo_uri:
+        return None
+
+    try:
+        client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
+        client.admin.command("ping")
+        return client
+    except Exception:
+        return None
+
+
+def get_collection():
+    client = init_connection()
+    if client is None:
+        return None
+    db = client["hackathon_db"]
+    return db["spam_logs"]
+
+
+def log_classification_event(
+    message_text: str,
+    model_prediction: str,
+    final_label: str,
+    base_spam_prob: float,
+    calibrated_spam_prob: float,
+    model_confidence: float,
+    sender_id: str,
+    signals: dict,
+    calibration_reasons: list[str],
+) -> tuple[bool, str | None]:
+    collection = get_collection()
+    if collection is None:
+        return False, "MongoDB logging is disabled because MONGO_URI is missing or invalid."
+
+    document = {
+        "message_text": message_text,
+        "model_prediction": model_prediction,
+        "final_label": final_label,
+        "base_spam_probability": base_spam_prob,
+        "calibrated_spam_probability": calibrated_spam_prob,
+        "model_confidence": model_confidence,
+        "sender_id": sender_id,
+        "calibration_reasons": calibration_reasons,
+        "signals": signals,
+        "created_at": datetime.now(timezone.utc),
+    }
+
+    try:
+        collection.insert_one(document)
+        return True, None
+    except Exception as exc:
+        return False, f"Failed to write to MongoDB: {exc}"
+
 
 MODEL_ID = "roshana1s/spam-message-classifier"
 LABEL_MAP = {
@@ -605,6 +668,10 @@ def main() -> None:
     st.write("Classifies messages into TRANSACTIONAL, HAM, REVIEW, or SPAM using a single model with rule-based risk calibration.")
     st.caption(f"Model ID: {MODEL_ID}")
 
+    # --- ADDITION 2: RATE LIMITER ---
+    if "request_count" not in st.session_state:
+        st.session_state.request_count = 0
+
     with st.expander("Advanced classification settings", expanded=False):
         transactional_mode = st.checkbox(
             "Enable transactional-safe rules (otp, sender/domain trust, brand-link checks)",
@@ -665,6 +732,11 @@ def main() -> None:
     )
 
     if st.button("Classify", type="primary"):
+        if st.session_state.request_count >= 5:
+            st.error("🚨 Rate Limit Exceeded. Please create an account to scan more messages.")
+            return
+        
+        st.session_state.request_count += 1
         if not user_input.strip():
             st.warning("Please enter some text first.")
             return
@@ -753,6 +825,44 @@ def main() -> None:
         else:
             st.success("This looks like ham (not spam).")
 
+        saved, save_message = log_classification_event(
+            message_text=user_input,
+            model_prediction=model_pred,
+            final_label=final_label,
+            base_spam_prob=base_spam_prob,
+            calibrated_spam_prob=calibrated_prob,
+            model_confidence=model_conf,
+            sender_id=sender_id,
+            signals=signals,
+            calibration_reasons=calibration_reasons,
+        )
+
+        if saved:
+            st.success("Classification saved to MongoDB.")
+        elif save_message:
+            st.info(save_message)
+# --- ADDITION 1: SECOPS DASHBOARD ---
+    with st.sidebar:
+        st.header("🔐 SecOps Admin")
+        admin_pass = st.text_input("Enter Admin Password", type="password")
+        
+        if admin_pass == "hackathon2026": # Use a simple password for the demo
+            st.success("Authenticated")
+            if st.button("Load Cloud Analytics"):
+                collection = get_collection()
+                if collection is not None:
+                    total_scans = collection.count_documents({})
+                    spam_caught = collection.count_documents({"final_label": "SPAM"})
+                    
+                    st.divider()
+                    st.metric("Total Scans", total_scans)
+                    st.metric("Threats Blocked", spam_caught)
+                    
+                    # SWE Bonus: Show the raw JSON to prove cloud connectivity
+                    st.write("Recent Threat Logs:")
+                    recent = list(collection.find({"final_label": "SPAM"}).sort("created_at", -1).limit(3))
+                    for log in recent:
+                        st.json({"text": log["message_text"], "confidence": log["model_confidence"]})
 
 if __name__ == "__main__":
     main()
