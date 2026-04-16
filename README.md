@@ -36,6 +36,49 @@ Use this command (includes a Streamlit flag that avoids watcher-related optional
 
 Then open the local URL shown by Streamlit (usually `http://localhost:8501`).
 
+## FastAPI Backend
+
+To expose the classifier as a `/predict` endpoint for the Chrome extension, run the FastAPI app:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+The endpoint accepts either `message` or `text` in JSON:
+
+```json
+{ "message": "Your package is ready for delivery" }
+```
+
+Example response:
+
+```json
+{
+	"spam": false,
+	"label": "HAM",
+	"score": 0.12,
+	"model_prediction": "HAM"
+}
+```
+
+The Chrome extension’s `background.js` should point `fetch(...)` at this server instead of the old Render URL.
+
+### Dynamic Extension Logging Flow
+
+When the extension opens an email and calls `/predict`, the backend now logs every classification to MongoDB automatically.
+
+Flow:
+
+1. Gmail email opens in extension.
+2. Extension sends email text to `POST /predict`.
+3. Backend computes spam/ham decision.
+4. Backend writes the event to `hackathon_db.spam_logs` with text, label, probabilities, signals, and request metadata.
+
+The backend reads Mongo URI from:
+
+- `MONGO_URI` environment variable (preferred for deployment), or
+- `.streamlit/secrets.toml` as fallback for local development.
+
 ## Reducing False Positives for OTP/Order Messages
 
 Use the app's **Advanced classification settings**:
