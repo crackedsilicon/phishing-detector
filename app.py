@@ -31,6 +31,12 @@ def get_collection():
     db = client["hackathon_db"]
     return db["spam_logs"]
 
+def get_users_collection():
+    client = init_connection()
+    if client is None:
+        return None
+    db = client["hackathon_db"]
+    return db["users"]
 
 def log_classification_event(
     message_text: str,
@@ -664,6 +670,58 @@ def format_items(items: list[str]) -> str:
 def main() -> None:
     st.set_page_config(page_title="Transactional Safe Spam Detector", page_icon="📧", layout="centered")
 
+    # --- SESSION STATE INITIALIZATION ---
+    if "request_count" not in st.session_state:
+        st.session_state.request_count = 0
+    if "logged_in" not in st.session_state:
+        st.session_state.logged_in = False
+    if "username" not in st.session_state:
+        st.session_state.username = None
+
+    # --- CUSTOMER AUTHENTICATION UI ---
+    with st.sidebar:
+        st.header("👤 User Account")
+        
+        if st.session_state.logged_in:
+            st.success(f"Welcome back, {st.session_state.username}!")
+            st.write("✅ Unlimited Scans Unlocked")
+            if st.button("Log Out"):
+                st.session_state.logged_in = False
+                st.session_state.username = None
+                st.rerun()
+        else:
+            st.write("Guest Mode: Limit 5 scans.")
+            auth_mode = st.radio("Account Options", ["Login", "Create Account"], horizontal=True)
+            
+            auth_user = st.text_input("Username")
+            auth_pass = st.text_input("Password", type="password")
+            
+            if auth_mode == "Create Account":
+                if st.button("Register"):
+                    users_col = get_users_collection()
+                    if users_col is not None:
+                        # SWE/Security Check: Does user exist?
+                        if users_col.find_one({"username": auth_user}):
+                            st.error("Username already exists!")
+                        else:
+                            # Note for demo: In production, we would hash this password!
+                            users_col.insert_one({"username": auth_user, "password": auth_pass})
+                            st.success("Account created! You can now log in.")
+            
+            elif auth_mode == "Login":
+                if st.button("Log In"):
+                    users_col = get_users_collection()
+                    if users_col is not None:
+                        # Check DB for matching credentials
+                        user = users_col.find_one({"username": auth_user, "password": auth_pass})
+                        if user:
+                            st.session_state.logged_in = True
+                            st.session_state.username = auth_user
+                            st.rerun()
+                        else:
+                            st.error("Invalid username or password.")
+        st.divider()
+
     st.title("Transactional Safe Spam Detector")
     st.write("Classifies messages into TRANSACTIONAL, HAM, REVIEW, or SPAM using a single model with rule-based risk calibration.")
     st.caption(f"Model ID: {MODEL_ID}")
@@ -732,11 +790,17 @@ def main() -> None:
     )
 
     if st.button("Classify", type="primary"):
-        if st.session_state.request_count >= 5:
-            st.error("🚨 Rate Limit Exceeded. Please create an account to scan more messages.")
+        if not user_input.strip():
+            st.warning("Please enter some text first.")
             return
-        
+
+        # --- THE RATE LIMITER LOGIC ---
+        if not st.session_state.logged_in and st.session_state.request_count >= 5:
+            st.error("🚨 Guest Rate Limit Exceeded (5/5). Please create an account in the sidebar to continue scanning.")
+            return
+            
         st.session_state.request_count += 1
+        # ------------------------------
         if not user_input.strip():
             st.warning("Please enter some text first.")
             return
@@ -779,11 +843,32 @@ def main() -> None:
 
         model_conf = float(prob_map.get("CONFIDENCE", 0.0))
 
-        st.subheader("Prediction")
-        st.write(f"Final label: **{final_label}**")
-        st.write(f"Calibrated spam probability: **{calibrated_prob:.2%}**")
-        st.write(f"Model prediction (before calibration): **{model_pred}**")
-        st.write(f"Model confidence: **{model_conf:.2%}**")
+        st.subheader("Threat Analysis Meter")
+        
+        # --- CUSTOM UI: DYNAMIC CONFIDENCE METER ---
+        # Determine the color based on the final label
+        if final_label == "SPAM":
+            bar_color = "#ff4b4b" # Red
+        elif final_label == "REVIEW":
+            bar_color = "#ffa421" # Yellow/Orange
+        else:
+            bar_color = "#00c04b" # Green
+            
+        percent = int(calibrated_prob * 100)
+        
+        # Inject custom HTML/CSS for a sleek progress bar
+        st.markdown(f"""
+        <div style="background-color: #333333; border-radius: 10px; height: 25px; width: 100%; margin-bottom: 20px; box-shadow: inset 0 1px 3px rgba(0,0,0,0.5);">
+            <div style="background-color: {bar_color}; width: {percent}%; height: 100%; border-radius: 10px; transition: width 0.8s ease-in-out; text-align: center; color: white; font-weight: bold; line-height: 25px; font-size: 14px;">
+                {percent}% Risk
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        # -------------------------------------------
+
+        st.write(f"**Final Decision:** {final_label}")
+        if final_label != "SPAM":
+            st.caption(f"Raw AI Prediction: {model_pred} ({model_conf:.2%} confidence before our security rules applied)")
         st.caption(
             f"Class probabilities - SPAM: {prob_map['SPAM']:.2%}, HAM: {prob_map['HAM']:.2%}"
         )
