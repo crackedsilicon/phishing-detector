@@ -38,6 +38,14 @@ def get_users_collection():
     db = client["hackathon_db"]
     return db["users"]
 
+
+def get_feedback_collection():
+    client = init_connection()
+    if client is None:
+        return None
+    db = client["hackathon_db"]
+    return db["feedback_logs"]
+
 def log_classification_event(
     message_text: str,
     model_prediction: str,
@@ -71,6 +79,35 @@ def log_classification_event(
         return True, None
     except Exception as exc:
         return False, f"Failed to write to MongoDB: {exc}"
+
+
+def log_not_spam_feedback(
+    prediction_id: str,
+    message_text: str,
+    original_final_label: str,
+    model_prediction: str,
+    username: str | None,
+) -> tuple[bool, str | None]:
+    feedback_collection = get_feedback_collection()
+    if feedback_collection is None:
+        return False, "MongoDB feedback logging is disabled because MONGO_URI is missing or invalid."
+
+    feedback_doc = {
+        "prediction_id": prediction_id,
+        "message_text": message_text,
+        "feedback_action": "MARK_NOT_SPAM",
+        "corrected_label": "HAM",
+        "original_final_label": original_final_label,
+        "model_prediction": model_prediction,
+        "username": username,
+        "created_at": datetime.now(timezone.utc),
+    }
+
+    try:
+        feedback_collection.insert_one(feedback_doc)
+        return True, None
+    except Exception as exc:
+        return False, f"Failed to save feedback to MongoDB: {exc}"
 
 
 MODEL_ID = "roshana1s/spam-message-classifier"
@@ -677,6 +714,10 @@ def main() -> None:
         st.session_state.logged_in = False
     if "username" not in st.session_state:
         st.session_state.username = None
+    if "last_prediction" not in st.session_state:
+        st.session_state.last_prediction = None
+    if "submitted_feedback_ids" not in st.session_state:
+        st.session_state.submitted_feedback_ids = []
 
     # --- CUSTOMER AUTHENTICATION UI ---
     with st.sidebar:
@@ -926,6 +967,40 @@ def main() -> None:
             st.success("Classification saved to MongoDB.")
         elif save_message:
             st.info(save_message)
+
+        prediction_id = datetime.now(timezone.utc).isoformat()
+        st.session_state.last_prediction = {
+            "prediction_id": prediction_id,
+            "message_text": user_input,
+            "final_label": final_label,
+            "model_prediction": model_pred,
+        }
+
+    last_prediction = st.session_state.last_prediction
+    if last_prediction and last_prediction["final_label"] in {"SPAM", "REVIEW"}:
+        st.subheader("Feedback")
+        st.caption("If this was a false positive, mark it as not spam to help build future training data.")
+
+        prediction_id = last_prediction["prediction_id"]
+        already_submitted = prediction_id in st.session_state.submitted_feedback_ids
+
+        if already_submitted:
+            st.success("False-positive feedback already recorded for this prediction.")
+        elif st.button("Mark as Not Spam (False Positive)", key=f"mark_not_spam_{prediction_id}"):
+            feedback_saved, feedback_message = log_not_spam_feedback(
+                prediction_id=prediction_id,
+                message_text=last_prediction["message_text"],
+                original_final_label=last_prediction["final_label"],
+                model_prediction=last_prediction["model_prediction"],
+                username=st.session_state.username,
+            )
+
+            if feedback_saved:
+                st.session_state.submitted_feedback_ids.append(prediction_id)
+                st.success("Thanks. Marked as NOT SPAM and saved for future dataset creation.")
+            elif feedback_message:
+                st.error(feedback_message)
+
 # --- ADDITION 1: SECOPS DASHBOARD ---
     with st.sidebar:
         st.header("🔐 SecOps Admin")

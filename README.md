@@ -24,6 +24,8 @@ MONGO_URI = "mongodb+srv://<username>:<password>@<cluster-host>/?appName=Cluster
 
 Each classification is written to the `hackathon_db.spam_logs` collection with the original text, prediction, final label, probabilities, and rule signals.
 
+When a user clicks **Mark as Not Spam (False Positive)** after a SPAM/REVIEW result, the correction is written to `hackathon_db.feedback_logs` with `corrected_label = "HAM"` so you can build a supervised dataset later.
+
 ## Run
 
 Use this command (includes a Streamlit flag that avoids watcher-related optional import noise):
